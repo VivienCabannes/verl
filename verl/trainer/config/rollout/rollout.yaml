@@ -209,6 +209,15 @@ multi_turn:
   # Number of repeat rollouts for each interaction
   num_repeat_rollouts: null
 
+  # Orchestrator agent loop settings
+  num_agents_per_task: 5
+  max_subtasks: 8
+  max_subagent_response_length: 512
+  lean_project_dir: null
+  repl_binary: null
+  compile_timeout: 120.0
+  check_axioms: true
+
 # support logging rollout prob for debugging purpose
 # "Truncated importance sampling" requires rollout log probs, set to True when turning on Truncated importance sampling
 calculate_log_probs: False

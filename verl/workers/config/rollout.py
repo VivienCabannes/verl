@@ -72,7 +72,7 @@ class DiffusionSamplingConfig(SamplingConfig):
 
 @dataclass
 class MultiTurnConfig(BaseConfig):
-    _mutable_fields = {"max_assistant_turns", "max_user_turns"}
+    _mutable_fields = {"max_assistant_turns", "max_user_turns", "num_agents_per_task", "max_subtasks", "max_subagent_response_length", "lean_project_dir", "repl_binary", "compile_timeout", "check_axioms"}
 
     enable: bool = False
     max_assistant_turns: Optional[int] = None
@@ -86,6 +86,14 @@ class MultiTurnConfig(BaseConfig):
     tokenization_sanity_check_mode: str = "strict"
     format: str = "hermes"
     num_repeat_rollouts: Optional[int] = None
+    # Orchestrator agent loop settings
+    num_agents_per_task: int = 5
+    max_subtasks: int = 8
+    max_subagent_response_length: int = 512
+    lean_project_dir: Optional[str] = None
+    repl_binary: Optional[str] = None
+    compile_timeout: float = 120.0
+    check_axioms: bool = True
 
 
 @dataclass

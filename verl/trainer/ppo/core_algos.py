@@ -2483,3 +2483,7 @@ def compute_policy_loss_bypass_mode(
     pg_metrics.update(rollout_metrics)
 
     return pg_loss, pg_metrics
+
+
+# Import hierarchical GRPO to register it in ADV_ESTIMATOR_REGISTRY
+import verl.trainer.ppo.hierarchical_grpo  # noqa: E402, F401

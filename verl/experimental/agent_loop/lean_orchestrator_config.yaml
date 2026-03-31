@@ -1,0 +1,29 @@
+# Hydra config for the Orchestrator Agent Loop
+# Used for hierarchical multi-agent Lean theorem proving with GRPO training.
+#
+# Usage:
+#   actor_rollout_ref.rollout.multi_turn.agent_loop=orchestrator_agent
+#   actor_rollout_ref.rollout.multi_turn.num_agents_per_task=5
+#   algorithm.adv_estimator=hierarchical_grpo
+
+agent_loop:
+  _target_: verl.experimental.agent_loop.orchestrator_agent_loop.OrchestratorAgentLoop
+
+multi_turn:
+  enable: true
+  num_agents_per_task: 5
+  max_subtasks: 8
+  max_subagent_response_length: 512
+  lean_project_dir: "/path/to/lean/project"
+  compile_timeout: 120
+  check_axioms: true
+  format: "hermes"
+  max_assistant_turns: 10
+  max_user_turns: 1
+
+algorithm:
+  adv_estimator: "hierarchical_grpo"
+  norm_adv_by_std_in_grpo: true
+
+data:
+  data_source: "lean_proving"

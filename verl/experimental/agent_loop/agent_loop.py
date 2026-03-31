@@ -610,6 +610,15 @@ class AgentLoopWorker:
                 data_config=DictConfigWrap(self.config.data),
             )
             output: AgentLoopOutput = await agent_loop.run(sampling_params, **kwargs)
+
+            # Orchestrator outputs carry sub-trajectories and need special handling
+            # during batch flattening. Tag the output so _postprocess can detect it.
+            from verl.experimental.agent_loop.orchestrator_agent_loop import OrchestratorOutput
+
+            if isinstance(output, OrchestratorOutput):
+                output.extra_fields["_is_orchestrator"] = True
+                output.extra_fields["_orchestrator_output"] = output
+
             return await self._agent_loop_postprocess(output, trajectory["validate"], **kwargs)
 
     async def _agent_loop_postprocess(self, output, validate, **kwargs) -> _InternalAgentLoopOutput:
@@ -637,11 +646,15 @@ class AgentLoopWorker:
         #   e.g., [0,0,0,0,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,0,0,0,0]
 
         # TODO(wuxibin): remove padding and use tensordict.
+        # Truncate prompt_ids to prompt_length (keep last N tokens for left-padded prompts)
+        prompt_length = self.rollout_config.prompt_length
+        if len(output.prompt_ids) > prompt_length:
+            output.prompt_ids = output.prompt_ids[-prompt_length:]
         self.tokenizer.padding_side = "left"
         prompt_output = self.tokenizer.pad(
             {"input_ids": output.prompt_ids},
             padding="max_length",
-            max_length=self.rollout_config.prompt_length,
+            max_length=prompt_length,
             return_tensors="pt",
             return_attention_mask=True,
         )
@@ -868,6 +881,85 @@ class AgentLoopWorker:
             output.extra_fields["teacher_logprobs"] = teacher_logprobs
 
     def _postprocess(
+        self,
+        inputs: list[_InternalAgentLoopOutput],
+        input_non_tensor_batch: dict | None = None,
+        validate: bool = False,
+    ) -> DataProto:
+        """Process the padded outputs from _run_agent_loop and combine them into a batch.
+
+        If any outputs are from the OrchestratorAgentLoop, their sub-trajectories
+        are flattened into additional batch rows with role/uid annotations for
+        hierarchical GRPO advantage computation.
+        """
+        # Check if any outputs are orchestrator outputs with sub-trajectories
+        has_orchestrator = any(
+            inp.extra_fields.get("_is_orchestrator", False) for inp in inputs
+        )
+
+        if has_orchestrator:
+            return self._postprocess_with_orchestrator(inputs, input_non_tensor_batch, validate)
+
+        return self._postprocess_standard(inputs, input_non_tensor_batch, validate)
+
+    def _postprocess_with_orchestrator(
+        self,
+        inputs: list[_InternalAgentLoopOutput],
+        input_non_tensor_batch: dict | None = None,
+        validate: bool = False,
+    ) -> DataProto:
+        """Handle postprocessing when orchestrator outputs are present.
+
+        Uses the standard postprocessing for all inputs (orchestrator outputs
+        already have prompt_ids/response_ids from _agent_loop_postprocess),
+        then adds sub-trajectory metadata to non_tensor_batch for the
+        hierarchical GRPO advantage estimator.
+        """
+        from verl.experimental.agent_loop.orchestrator_agent_loop import OrchestratorOutput
+
+        # Extract orchestrator metadata before standard processing
+        orch_metadata: list[dict | None] = []
+        for inp in inputs:
+            if inp.extra_fields.get("_is_orchestrator", False):
+                orch_out: OrchestratorOutput = inp.extra_fields.pop("_orchestrator_output")
+                inp.extra_fields.pop("_is_orchestrator", None)
+                orch_metadata.append({
+                    "sub_trajectories": orch_out.sub_trajectories,
+                    "subtask_rewards": orch_out.subtask_rewards,
+                    "final_proof_valid": orch_out.final_proof_valid,
+                })
+            else:
+                orch_metadata.append(None)
+
+        # Use standard postprocessing for all inputs
+        result = self._postprocess_standard(inputs, input_non_tensor_batch, validate)
+
+        # Add orchestrator metadata to non_tensor_batch
+        roles = []
+        sub_trajectories = []
+        subtask_rewards = []
+        for meta in orch_metadata:
+            if meta is not None:
+                roles.append("orchestrator")
+                sub_trajectories.append(meta["sub_trajectories"])
+                subtask_rewards.append(meta["subtask_rewards"])
+            else:
+                roles.append("standard")
+                sub_trajectories.append([])
+                subtask_rewards.append({})
+
+        result.non_tensor_batch["role"] = np.array(roles)
+        # Force 1D object arrays to avoid shape inconsistencies during DataProto.concat
+        sub_traj_arr = np.empty(len(sub_trajectories), dtype=object)
+        sub_traj_arr[:] = sub_trajectories
+        result.non_tensor_batch["sub_trajectories"] = sub_traj_arr
+        subtask_rew_arr = np.empty(len(subtask_rewards), dtype=object)
+        subtask_rew_arr[:] = subtask_rewards
+        result.non_tensor_batch["subtask_rewards"] = subtask_rew_arr
+
+        return result
+
+    def _postprocess_standard(
         self,
         inputs: list[_InternalAgentLoopOutput],
         input_non_tensor_batch: dict | None = None,

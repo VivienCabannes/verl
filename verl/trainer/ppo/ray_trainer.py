@@ -211,6 +211,9 @@ def compute_advantage(
         if adv_estimator in (AdvantageEstimator.GDPO, "gdpo"):
             adv_kwargs["non_tensor_batch"] = data.non_tensor_batch
             adv_kwargs["batch"] = data.batch
+        # Hierarchical GRPO: pass role_mask for two-level advantage grouping
+        if adv_estimator == "hierarchical_grpo" and "role" in data.non_tensor_batch:
+            adv_kwargs["role_mask"] = data.non_tensor_batch["role"]
         # Add sum_pi_squared for Optimal Token Baseline
         if adv_estimator in (AdvantageEstimator.OPTIMAL_TOKEN_BASELINE, AdvantageEstimator.TIR_OPTIMAL_TOKEN_BASELINE):
             # Check if sum_pi_squared is available
